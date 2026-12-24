@@ -54,6 +54,7 @@ export default function Footer() {
               <li><Link to="/about" onClick={handleNavClick}>About Us</Link></li>
               <li><Link to="/blog" onClick={handleNavClick}>Journal</Link></li>
               <li><Link to="/faq" onClick={handleNavClick}>Help &amp; FAQ</Link></li>
+              <li><Link to="/neocoon-by-atipash" onClick={handleNavClick}>Neocoon by Atipash</Link></li>
               <li><Link to="/partnership" onClick={handleNavClick}>Sales &amp; Partnership</Link></li>
             </ul>
             <ul>

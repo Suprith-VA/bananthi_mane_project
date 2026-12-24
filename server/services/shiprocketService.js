@@ -76,8 +76,8 @@ export async function createShiprocketOrder(order) {
   const customerEmail = order.guestEmail || order.user?.email || '';
 
   const items = (order.items || []).map((item) => ({
-    name: item.name,
-    sku: `${item.productId || 'ITEM'}-${(item.unitLabel || 'base').replace(/\s+/g, '')}`,
+    name: item.selectedOption ? `${item.name} (${item.selectedOption})` : item.name,
+    sku: item.sku || `${item.productId || 'ITEM'}-${(item.unitLabel || 'base').replace(/\s+/g, '')}`,
     units: item.quantity,
     selling_price: item.price,
     discount: 0,

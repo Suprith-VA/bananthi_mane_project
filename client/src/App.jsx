@@ -29,6 +29,7 @@ import Partnership from './pages/Partnership';
 import PrivacyPolicy from './pages/PrivacyPolicy';
 import TermsConditions from './pages/TermsConditions';
 import ShippingPolicy from './pages/ShippingPolicy';
+import NeocoonByAtipash from './pages/NeocoonByAtipash';
 
 import './styles/globals.css';
 
@@ -100,6 +101,7 @@ function AppShell() {
         <Route path="/shipping-policy"            element={<ShippingPolicy />} />
         <Route path="/reset-password/:token"      element={<ResetPassword />} />
         <Route path="/partnership"   element={<Partnership />} />
+        <Route path="/neocoon-by-atipash" element={<NeocoonByAtipash />} />
       </Routes>
 
       <CommunityBanner />

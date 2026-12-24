@@ -1,0 +1,17 @@
+.atipash-section {
+  background-color: var(--light-cream);
+  border-top: 1px solid var(--border-color);
+}
+.atipash-section h2 { margin-bottom: 12px; }
+.atipash-section .bestseller-card { background: var(--white); }
+
+.atipash-intro {
+  max-width: 680px;
+  margin: 0 auto 40px;
+  text-align: center;
+  font-size: 15px;
+  line-height: 1.7;
+  color: #666;
+}
+.atipash-intro p { margin: 0 0 12px; }
+.atipash-intro p:last-child { margin-bottom: 0; }

@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react';
 import SEOHead from '../components/seo/SEOHead';
+import { SHIPPING_TEXT } from '../utils/cart';
 import './StaticPage.css';
 
 const quickFaqs = [
@@ -11,7 +12,7 @@ const quickFaqs = [
   {
     icon: '💰',
     q: 'What are the shipping charges?',
-    a: 'Free shipping above ₹999. Otherwise ₹79 flat (pan India).',
+    a: `${SHIPPING_TEXT} Neocoon by Atipash prices already include shipping.`,
   },
   {
     icon: '↩️',
@@ -120,7 +121,7 @@ const faqData = [
       },
       {
         q: 'What are the shipping charges?',
-        a: "Free shipping on orders above ₹999. Standard shipping: ₹79 (pan India). You'll get a tracking link by email/SMS once your order ships.",
+        a: `${SHIPPING_TEXT} Neocoon by Atipash prices already include shipping. You'll get a tracking link by email/SMS once your order ships.`,
       },
     ],
   },

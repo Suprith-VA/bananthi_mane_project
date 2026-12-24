@@ -30,7 +30,8 @@ export const getProducts = async (req, res) => {
     const products = await prisma.product.findMany({
       where,
       include: INCLUDE_VARIANTS,
-      orderBy: { createdAt: 'desc' },
+      // Own products (empty brand) first, then partner brands
+      orderBy: [{ brand: 'asc' }, { createdAt: 'desc' }],
     });
 
     res.json(products.map(serializeProduct));
@@ -79,6 +80,13 @@ export const createProduct = async (req, res) => {
       keyBenefits,
       howToUse,
       shippingReturns,
+      brand,
+      sku,
+      priceInclusive,
+      highlight,
+      optionLabel,
+      optionValues,
+      infoSections,
     } = req.body;
 
     const resolvedName = name || title;
@@ -128,6 +136,13 @@ export const createProduct = async (req, res) => {
         keyBenefits: keyBenefits || '',
         howToUse: howToUse || '',
         shippingReturns: shippingReturns || '',
+        brand: brand || '',
+        sku: sku || null,
+        priceInclusive: priceInclusive ?? false,
+        highlight: highlight || '',
+        optionLabel: optionLabel || '',
+        optionValues: optionValues || [],
+        infoSections: infoSections || [],
         ...(hasVariants && {
           variants: { create: variantData },
         }),
@@ -138,7 +153,7 @@ export const createProduct = async (req, res) => {
     res.status(201).json(serializeProduct(product));
   } catch (error) {
     if (error.code === 'P2002') {
-      return res.status(400).json({ message: 'A product with that slug already exists' });
+      return res.status(400).json({ message: 'A product with that SKU or slug already exists' });
     }
     res.status(400).json({ message: error.message });
   }
@@ -157,10 +172,15 @@ export const updateProduct = async (req, res) => {
 
     if (data.title && !data.name) data.name = data.title;
     if (data.name && !data.title) data.title = data.name;
-    if (data.title && !data.slug) data.slug = toSlug(data.title);
+    // Only a real rename changes the URL, so ordinary edits never break shared links
+    if (data.title && !data.slug) {
+      const current = await prisma.product.findUnique({ where: { id }, select: { title: true } });
+      if (current && current.title !== data.title) data.slug = toSlug(data.title);
+    }
 
     delete data.stock;
     delete data.stockQuantity;
+    if (data.sku === '') data.sku = null; // sku is unique, so blanks must be null
     delete data._id;
     delete data.id;
 
@@ -207,7 +227,7 @@ export const updateProduct = async (req, res) => {
       return res.status(404).json({ message: 'Product not found' });
     }
     if (error.code === 'P2002') {
-      return res.status(400).json({ message: 'A product with that slug already exists' });
+      return res.status(400).json({ message: 'A product with that SKU or slug already exists' });
     }
     res.status(400).json({ message: error.message });
   }

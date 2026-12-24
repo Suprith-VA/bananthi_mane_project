@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useCart } from '../../context/CartContext';
+import { buildCartItem } from '../../utils/cart';
+import OptionSelect from './OptionSelect';
 import './SizeSelectModal.css';
 
 export default function SizeSelectModal({ product, onClose }) {
   const { addToCart } = useCart();
 
-  const id = product._id || product.id;
   const name = product.name || product.title;
   const image = product.image || '/images/main.png';
   const variants = product.variants || [];
@@ -13,6 +14,8 @@ export default function SizeSelectModal({ product, onClose }) {
   // Default to first in-stock variant
   const firstInStock = variants.find(v => (v.stockQuantity ?? 0) > 0) || variants[0];
   const [selectedVariant, setSelectedVariant] = useState(firstInStock);
+  const [optionValue, setOptionValue] = useState('');
+  const [optionError, setOptionError] = useState(false);
   const [addedFeedback, setAddedFeedback] = useState(false);
 
   const activePrice = selectedVariant?.price ?? product.price;
@@ -20,14 +23,11 @@ export default function SizeSelectModal({ product, onClose }) {
 
   const handleAdd = () => {
     if (outOfStock) return;
-    addToCart({
-      productId: id,
-      variantId: selectedVariant?._id || selectedVariant?.id || null,
-      name,
-      unitLabel: selectedVariant?.unitLabel || null,
-      price: activePrice,
-      image,
-    });
+    if (product.optionValues?.length && !optionValue) {
+      setOptionError(true);
+      return;
+    }
+    addToCart(buildCartItem(product, selectedVariant, optionValue || null));
     setAddedFeedback(true);
     setTimeout(() => {
       setAddedFeedback(false);
@@ -73,6 +73,13 @@ export default function SizeSelectModal({ product, onClose }) {
                 </div>
               </div>
             )}
+
+            <OptionSelect
+              product={product}
+              value={optionValue}
+              onChange={(v) => { setOptionValue(v); setOptionError(false); }}
+              error={optionError}
+            />
 
             <button
               className={`btn ssm-add-btn ${addedFeedback ? 'added' : ''}`}

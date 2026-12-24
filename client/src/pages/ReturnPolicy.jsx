@@ -12,7 +12,7 @@ export default function ReturnPolicy() {
       <div className="static-header">
         <p className="static-label">Legal</p>
         <h1>Cancellation &amp; Refund Policy</h1>
-        <p className="static-subtitle">Last updated: 4 April 2026</p>
+        <p className="static-subtitle">Last updated: 25 December 2026</p>
       </div>
 
       <div className="static-content policy-content">
@@ -60,8 +60,16 @@ export default function ReturnPolicy() {
           </p>
         </section>
 
+        <section>
+          <h2>5. Neocoon by Atipash</h2>
+          <p>
+            Owing to the bespoke &amp; fragile nature of Neocoon by Atipash products, returns and exchanges
+            cannot be accommodated.
+          </p>
+        </section>
+
         <section className="policy-contact">
-          <h2>5. Contact for Returns</h2>
+          <h2>6. Contact for Returns</h2>
           <p>
             Email <a href="mailto:sales@bananthimane.com">sales@bananthimane.com</a> with
             subject &ldquo;Return Request – Order #[ID]&rdquo; and photos of the issue.

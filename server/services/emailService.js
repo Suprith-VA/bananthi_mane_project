@@ -85,6 +85,31 @@ async function sendEmail({ to, subject, html }) {
   }
 }
 
+/* ───────── Order table helpers (shared by the sales and customer emails) ───────── */
+const itemLabel = (i) => {
+  const details = [i.brand, i.sku && `SKU ${i.sku}`, i.selectedOption].filter(Boolean).join(' · ');
+  return `${i.name}${i.unitLabel ? ` <small style="color:#999;">(${i.unitLabel})</small>` : ''}${details ? `<br><small style="color:#777;">${details}</small>` : ''}`;
+};
+
+const totalsRows = (order) => {
+  if (order.subtotalPrice == null) return '';
+  const row = (label, value) => `<tr style="background:${BRAND.cream};">
+          <td colspan="2" style="padding:8px 12px;font-size:13px;color:#777;">${label}</td>
+          <td style="padding:8px 12px;text-align:right;font-size:13px;color:#777;">${value}</td>
+        </tr>`;
+  const rupees = (n) => `₹${Number(n).toFixed(2)}`;
+  const gst = Number(order.gstAmount) || 0;
+  const hasPartnerItem = (order.items || order.orderItems || []).some((i) => i.brand);
+  const rows = [
+    row('Subtotal', rupees(order.subtotalPrice)),
+    gst > 0 ? row(hasPartnerItem ? 'GST (5%, Bananthi Mane products only)' : 'GST (5%)', rupees(gst)) : row('GST', 'Included'),
+  ];
+  if (order.shippingCharge != null) {
+    rows.push(row('Shipping', order.shippingCharge > 0 ? rupees(order.shippingCharge) : 'Included'));
+  }
+  return rows.join('');
+};
+
 /* ═══════════════════════════════════
    1. ORDER CONFIRMATION — sales@
    ═══════════════════════════════════ */
@@ -94,7 +119,7 @@ export async function sendOrderConfirmationEmail(order) {
 
   const itemsHtml = items.map(i => `
     <tr>
-      <td style="padding:8px 12px;border-bottom:1px solid #eee;">${i.name}${i.unitLabel ? ` <small style="color:#999;">(${i.unitLabel})</small>` : ''}</td>
+      <td style="padding:8px 12px;border-bottom:1px solid #eee;">${itemLabel(i)}</td>
       <td style="padding:8px 12px;border-bottom:1px solid #eee;text-align:center;">${i.quantity}</td>
       <td style="padding:8px 12px;border-bottom:1px solid #eee;text-align:right;">₹${(i.price * i.quantity).toFixed(2)}</td>
     </tr>
@@ -129,18 +154,7 @@ export async function sendOrderConfirmationEmail(order) {
       </tr></thead>
       <tbody>${itemsHtml}</tbody>
       <tfoot>
-        ${order.subtotalPrice != null ? `<tr style="background:${BRAND.cream};">
-          <td colspan="2" style="padding:8px 12px;font-size:13px;color:#777;">Subtotal</td>
-          <td style="padding:8px 12px;text-align:right;font-size:13px;color:#777;">₹${Number(order.subtotalPrice).toFixed(2)}</td>
-        </tr>
-        <tr style="background:${BRAND.cream};">
-          <td colspan="2" style="padding:8px 12px;font-size:13px;color:#777;">GST (5%)</td>
-          <td style="padding:8px 12px;text-align:right;font-size:13px;color:#777;">₹${Number(order.gstAmount).toFixed(2)}</td>
-        </tr>
-        ${order.shippingCharge != null ? `<tr style="background:${BRAND.cream};">
-          <td colspan="2" style="padding:8px 12px;font-size:13px;color:#777;">Shipping</td>
-          <td style="padding:8px 12px;text-align:right;font-size:13px;color:#777;">₹${Number(order.shippingCharge).toFixed(2)}</td>
-        </tr>` : ''}` : ''}
+        ${totalsRows(order)}
         <tr style="background:${BRAND.cream};font-weight:700;">
           <td colspan="2" style="padding:12px;">Total</td>
           <td style="padding:12px;text-align:right;font-size:16px;">₹${Number(order.totalPrice).toFixed(2)}</td>
@@ -286,6 +300,29 @@ export async function sendLowStockAlertEmail(productName, variantLabel, currentS
 }
 
 /* ═══════════════════════════════════
+   6b. PAID BUT NOT FULFILLED (refund needed) — sales@
+   ═══════════════════════════════════ */
+export async function sendPaidOrderFailedEmail({ paymentId, reason, amountPaid, orderData }) {
+  const { shippingAddress, guestName, guestPhone, guestEmail } = orderData || {};
+  const addr = shippingAddress || {};
+  const body = `
+    <h2 style="color:${BRAND.charcoal};margin:0 0 16px;font-size:20px;">⚠️ Refund needed</h2>
+    <p style="color:#555;font-size:14px;line-height:1.6;">A customer paid online but the order could not be created. No order exists in the admin panel. Please open this payment in the Razorpay dashboard, check it, and refund it.</p>
+    <table style="width:100%;font-size:14px;margin-top:16px;">
+      <tr><td style="color:#777;padding:4px 0;width:120px;">Payment ID</td><td style="font-weight:600;">${paymentId}</td></tr>
+      <tr><td style="color:#777;padding:4px 0;">Amount</td><td>${amountPaid == null ? 'Not confirmed — see Razorpay' : `₹${amountPaid.toFixed(2)}`}</td></tr>
+      <tr><td style="color:#777;padding:4px 0;">Reason</td><td>${reason}</td></tr>
+      <tr><td style="color:#777;padding:4px 0;">Customer</td><td>${addr.name || guestName || '—'} · ${addr.phone || guestPhone || '—'} · ${guestEmail || '—'}</td></tr>
+    </table>
+  `;
+  return sendEmail({
+    to: SALES_EMAIL,
+    subject: `⚠️ Refund needed — payment ${paymentId}`,
+    html: baseTemplate('Refund Needed', body),
+  });
+}
+
+/* ═══════════════════════════════════
    7. NEW USER REGISTRATION — sales@
    ═══════════════════════════════════ */
 export async function sendNewUserRegistrationEmail({ name, email, phone }) {
@@ -348,7 +385,7 @@ export async function sendCustomerOrderConfirmationEmail(order) {
 
   const itemsHtml = items.map(i => `
     <tr>
-      <td style="padding:10px 12px;border-bottom:1px solid #eee;">${i.name}${i.unitLabel ? ` <small style="color:#999;">(${i.unitLabel})</small>` : ''}</td>
+      <td style="padding:10px 12px;border-bottom:1px solid #eee;">${itemLabel(i)}</td>
       <td style="padding:10px 12px;border-bottom:1px solid #eee;text-align:center;">${i.quantity}</td>
       <td style="padding:10px 12px;border-bottom:1px solid #eee;text-align:right;">₹${(i.price * i.quantity).toFixed(2)}</td>
     </tr>
@@ -369,18 +406,7 @@ export async function sendCustomerOrderConfirmationEmail(order) {
       </tr></thead>
       <tbody>${itemsHtml}</tbody>
       <tfoot>
-        ${order.subtotalPrice != null ? `<tr style="background:${BRAND.cream};">
-          <td colspan="2" style="padding:8px 12px;font-size:13px;color:#777;">Subtotal</td>
-          <td style="padding:8px 12px;text-align:right;font-size:13px;color:#777;">₹${Number(order.subtotalPrice).toFixed(2)}</td>
-        </tr>
-        <tr style="background:${BRAND.cream};">
-          <td colspan="2" style="padding:8px 12px;font-size:13px;color:#777;">GST (5%)</td>
-          <td style="padding:8px 12px;text-align:right;font-size:13px;color:#777;">₹${Number(order.gstAmount).toFixed(2)}</td>
-        </tr>
-        ${order.shippingCharge != null ? `<tr style="background:${BRAND.cream};">
-          <td colspan="2" style="padding:8px 12px;font-size:13px;color:#777;">Shipping</td>
-          <td style="padding:8px 12px;text-align:right;font-size:13px;color:#777;">₹${Number(order.shippingCharge).toFixed(2)}</td>
-        </tr>` : ''}` : ''}
+        ${totalsRows(order)}
         <tr style="background:${BRAND.cream};font-weight:700;">
           <td colspan="2" style="padding:12px;">Total</td>
           <td style="padding:12px;text-align:right;font-size:16px;">₹${Number(order.totalPrice).toFixed(2)}</td>

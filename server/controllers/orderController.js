@@ -7,33 +7,82 @@ const GST_RATE = 0.05;
 const SHIPPING_PREPAID = 100;
 const SHIPPING_COD = 150;
 
-export function getShippingCharge(paymentMethod) {
-  return paymentMethod === 'COD' ? SHIPPING_COD : SHIPPING_PREPAID;
-}
+const round2 = (n) => Math.round(n * 100) / 100;
 
-export async function verifyPrices(items) {
-  let serverTotal = 0;
+/**
+ * Check a cart and price it. Only the product id, size, quantity and chosen option are
+ * taken from the browser. Names, prices and stock always come from the database.
+ *
+ * Returns { problem } with a customer-facing message when the cart cannot be ordered,
+ * otherwise { lines, subtotal, gstAmount, shippingCharge, totalPrice }.
+ * `lines` are ready to be saved as order items.
+ */
+export async function priceCart(items, paymentMethod) {
+  if (!Array.isArray(items) || items.length === 0) return { problem: 'No order items' };
+
+  const ids = [...new Set(items.map((i) => i?.product).filter((id) => typeof id === 'string'))];
+  const products = await prisma.product.findMany({
+    where: { id: { in: ids }, isActive: true },
+    include: { variants: true },
+  });
+  const byId = new Map(products.map((p) => [p.id, p]));
+
+  const lines = [];
+  const wanted = new Map(); // product + size → quantity across the whole cart
+  let standard = 0;
+  let inclusive = 0; // partner products whose price already covers GST and shipping
+
   for (const item of items) {
-    const qty = item.quantity || item.qty || 1;
-    if (item.product && item.unitLabel) {
-      const variant = await prisma.productVariant.findFirst({
-        where: { productId: item.product, unitLabel: item.unitLabel },
-      });
-      if (variant) { serverTotal += variant.price * qty; continue; }
+    const product = byId.get(item?.product);
+    const variant = product?.variants.find((v) => v.unitLabel === item.unitLabel);
+    if (!product || (product.variants.length > 0 && !variant)) {
+      return { problem: `"${item?.name || 'An item'}" is no longer available. Please remove it from your bag.` };
     }
-    if (item.product) {
-      const product = await prisma.product.findUnique({ where: { id: item.product }, select: { price: true } });
-      if (product) { serverTotal += product.price * qty; continue; }
-    }
-    serverTotal += (item.price || 0) * qty;
-  }
-  return Math.round(serverTotal * 100) / 100;
-}
 
-export function computeGst(subtotal, shippingCharge = 0) {
-  const gst = Math.round(subtotal * GST_RATE * 100) / 100;
-  const total = Math.round((subtotal + gst + shippingCharge) * 100) / 100;
-  return { subtotal, gstAmount: gst, shippingCharge, totalPrice: total };
+    const name = product.brand ? `${product.category} – ${product.name}` : product.name;
+    const unitLabel = variant?.unitLabel || null;
+    const quantity = item.quantity ?? item.qty ?? 1;
+    if (!Number.isInteger(quantity) || quantity < 1) {
+      return { problem: `Please choose a valid quantity for "${name}".` };
+    }
+
+    if (product.optionValues.length && !product.optionValues.includes(item.optionValue)) {
+      return { problem: `Please choose an option for "${name}" (${product.optionLabel}).` };
+    }
+
+    const key = `${product.id}|${unitLabel}`;
+    wanted.set(key, (wanted.get(key) || 0) + quantity);
+    const available = (variant || product).stockQuantity;
+    if (available < wanted.get(key)) {
+      return {
+        problem: `Insufficient stock for "${name}${unitLabel ? ` (${unitLabel})` : ''}". Available: ${available}, requested: ${wanted.get(key)}`,
+      };
+    }
+
+    const { price } = variant || product;
+    if (product.priceInclusive) inclusive += price * quantity;
+    else standard += price * quantity;
+
+    lines.push({
+      productId: product.id,
+      name,
+      unitLabel,
+      price,
+      quantity,
+      image: product.images[0] || product.image,
+      brand: product.brand || null,
+      sku: product.sku,
+      selectedOption: product.optionValues.length ? `${product.optionLabel}: ${item.optionValue}` : null,
+    });
+  }
+
+  // GST and shipping apply only to the standard part of the cart
+  standard = round2(standard);
+  inclusive = round2(inclusive);
+  const subtotal = round2(standard + inclusive);
+  const gstAmount = round2(standard * GST_RATE);
+  const shippingCharge = standard > 0 ? (paymentMethod === 'COD' ? SHIPPING_COD : SHIPPING_PREPAID) : 0;
+  return { lines, subtotal, gstAmount, shippingCharge, totalPrice: round2(subtotal + gstAmount + shippingCharge) };
 }
 
 async function syncProductStock(tx, productId) {
@@ -50,7 +99,7 @@ async function syncProductStock(tx, productId) {
   }
 }
 
-// POST /api/orders
+// POST /api/orders — cash on delivery only. Online payments are created by /api/payments/verify.
 export const createOrder = async (req, res) => {
   try {
     const {
@@ -61,7 +110,6 @@ export const createOrder = async (req, res) => {
       guestEmail,
       guestPhone,
       guestName,
-      paymentInfo,
     } = req.body;
 
     const normalizedItems = orderItems || items;
@@ -73,50 +121,16 @@ export const createOrder = async (req, res) => {
       return res.status(400).json({ message: 'Guest details are required for guest checkout' });
     }
 
-    // Validate stock — prefer variant-level check when unitLabel or variantId present
-    for (const item of normalizedItems) {
-      const qty = item.quantity || item.qty || 1;
-      if (item.variantId) {
-        const variant = await prisma.productVariant.findUnique({ where: { id: item.variantId } });
-        if (variant && variant.stockQuantity < qty) {
-          return res.status(400).json({
-            message: `Insufficient stock for "${item.name} (${item.unitLabel || variant.unitLabel})". Available: ${variant.stockQuantity}, requested: ${qty}`,
-          });
-        }
-      } else if (item.product && item.unitLabel) {
-        const variant = await prisma.productVariant.findFirst({
-          where: { productId: item.product, unitLabel: item.unitLabel },
-        });
-        if (variant && variant.stockQuantity < qty) {
-          return res.status(400).json({
-            message: `Insufficient stock for "${item.name} (${item.unitLabel})". Available: ${variant.stockQuantity}, requested: ${qty}`,
-          });
-        }
-      } else if (item.product) {
-        const product = await prisma.product.findUnique({ where: { id: item.product } });
-        if (!product) continue;
-        if (product.stockQuantity < qty) {
-          return res.status(400).json({
-            message: `Insufficient stock for "${product.name}". Available: ${product.stockQuantity}, requested: ${qty}`,
-          });
-        }
-      }
-    }
+    const { problem, lines, subtotal, gstAmount, shippingCharge, totalPrice: expectedTotal } =
+      await priceCart(normalizedItems, 'COD');
+    if (problem) return res.status(400).json({ message: problem });
 
-    // Server-side price verification with GST + shipping
-    const method = paymentInfo?.paymentMethod || 'COD';
-    const shipping = getShippingCharge(method);
-    const expectedSubtotal = await verifyPrices(normalizedItems);
-    const { subtotal, gstAmount, shippingCharge, totalPrice: expectedTotal } = computeGst(expectedSubtotal, shipping);
     const submittedTotal = Math.round((totalPrice || 0) * 100) / 100;
     if (Math.abs(expectedTotal - submittedTotal) > 1) {
       return res.status(400).json({
         message: `Price mismatch — expected Rs. ${expectedTotal.toFixed(2)} but received Rs. ${submittedTotal.toFixed(2)}. Please refresh and try again.`,
       });
     }
-
-    const pStatus = paymentInfo?.paymentStatus || 'Pending';
-    const isPaid = pStatus === 'Paid';
 
     const order = await prisma.$transaction(async (tx) => {
       const created = await tx.order.create({
@@ -130,52 +144,19 @@ export const createOrder = async (req, res) => {
           shippingCharge,
           totalPrice: expectedTotal,
           shippingAddress: shippingAddress || null,
-          razorpayOrderId: paymentInfo?.razorpayOrderId,
-          paymentMethod: method,
-          paymentStatus: pStatus,
-          isPaid,
-          paidAt: isPaid ? new Date() : null,
+          paymentMethod: 'COD',
+          paymentStatus: 'Pending',
+          isPaid: false,
           status: 'pending',
           fulfillmentStatus: 'Processing',
           items: {
-            create: normalizedItems.map((item) => ({
-              productId: item.product || null,
-              name: item.name,
-              unitLabel: item.unitLabel || null,
-              price: item.price,
-              quantity: item.quantity || item.qty || 1,
-              image: item.image || null,
-            })),
+            create: lines,
           },
         },
         include: { items: true, user: { select: { id: true, name: true, email: true, phone: true } } },
       });
 
-      for (const item of created.items) {
-        if (!item.productId) continue;
-        if (item.unitLabel) {
-          const variant = await tx.productVariant.findFirst({
-            where: { productId: item.productId, unitLabel: item.unitLabel },
-          });
-          if (variant) {
-            await tx.productVariant.update({
-              where: { id: variant.id },
-              data: { stockQuantity: { decrement: item.quantity } },
-            });
-          }
-        } else {
-          await tx.product.update({
-            where: { id: item.productId },
-            data: { stockQuantity: { decrement: item.quantity } },
-          });
-        }
-      }
-
-      const affectedIds = [...new Set(created.items.filter(i => i.productId).map(i => i.productId))];
-      for (const pid of affectedIds) {
-        await syncProductStock(tx, pid);
-      }
-
+      await deductStock(tx, created.items);
       return created;
     });
 
@@ -187,20 +168,8 @@ export const createOrder = async (req, res) => {
     sendCustomerOrderConfirmationEmail(order)
       .catch(err => console.error('[Customer order email error]', err.message));
 
-    // Check for low stock alerts
-    for (const item of order.items) {
-      if (!item.productId) continue;
-      if (item.unitLabel) {
-        const variant = await prisma.productVariant.findFirst({
-          where: { productId: item.productId, unitLabel: item.unitLabel },
-        });
-        if (variant && variant.stockQuantity <= 5) {
-          const prod = await prisma.product.findUnique({ where: { id: item.productId }, select: { name: true } });
-          sendLowStockAlertEmail(prod?.name || item.name, item.unitLabel, variant.stockQuantity)
-            .catch(err => console.error('[Low stock email error]', err.message));
-        }
-      }
-    }
+    sendLowStockAlerts(order)
+      .catch(err => console.error('[Low stock email error]', err.message));
 
     res.status(201).json(serializeOrder(order));
   } catch (error) {
@@ -292,29 +261,46 @@ async function restoreStock(tx, items) {
   }
 }
 
-async function deductStock(tx, items) {
+/**
+ * Take stock for an order. The stock check is part of the UPDATE itself, so when two
+ * customers buy a one-of-a-kind piece at the same moment only one order goes through.
+ */
+export async function deductStock(tx, items) {
   for (const item of items) {
     if (!item.productId) continue;
+    const change = {
+      where: { stockQuantity: { gte: item.quantity } },
+      data: { stockQuantity: { decrement: item.quantity } },
+    };
+    let taken;
     if (item.unitLabel) {
       const variant = await tx.productVariant.findFirst({
         where: { productId: item.productId, unitLabel: item.unitLabel },
       });
-      if (variant) {
-        await tx.productVariant.update({
-          where: { id: variant.id },
-          data: { stockQuantity: { decrement: item.quantity } },
-        });
-      }
+      if (!variant) continue;
+      taken = await tx.productVariant.updateMany({ ...change, where: { ...change.where, id: variant.id } });
     } else {
-      await tx.product.update({
-        where: { id: item.productId },
-        data: { stockQuantity: { decrement: item.quantity } },
-      });
+      taken = await tx.product.updateMany({ ...change, where: { ...change.where, id: item.productId } });
+    }
+    if (taken.count === 0) {
+      throw new Error(`Insufficient stock for "${item.name}${item.unitLabel ? ` (${item.unitLabel})` : ''}".`);
     }
   }
   const pids = [...new Set(items.filter(i => i.productId).map(i => i.productId))];
   for (const pid of pids) {
     await syncProductStock(tx, pid);
+  }
+}
+
+export async function sendLowStockAlerts(order) {
+  for (const item of order.items) {
+    if (!item.productId || !item.unitLabel || item.brand) continue; // partner stock is not ours to reorder
+    const variant = await prisma.productVariant.findFirst({
+      where: { productId: item.productId, unitLabel: item.unitLabel },
+    });
+    if (variant && variant.stockQuantity <= 5) {
+      await sendLowStockAlertEmail(item.name, item.unitLabel, variant.stockQuantity);
+    }
   }
 }
 

@@ -1,11 +1,13 @@
 import { Link, useNavigate } from 'react-router-dom';
 import { useCart } from '../context/CartContext';
+import { getTotals } from '../utils/cart';
 import SEOHead from '../components/seo/SEOHead';
 import './Cart.css';
 
 export default function Cart() {
   const { cart, addToCart, removeOne, removeAll, totalItems, totalPrice } = useCart();
   const navigate = useNavigate();
+  const { hasStandard, hasInclusive } = getTotals(Object.values(cart));
 
   return (
     <main className="page-enter cart-page">
@@ -29,6 +31,9 @@ export default function Cart() {
                   {item.unitLabel && (
                     <p className="cart-page-item-unit">{item.unitLabel}</p>
                   )}
+                  {item.optionValue && (
+                    <p className="cart-page-item-unit">{item.optionLabel}: {item.optionValue}</p>
+                  )}
                   <p className="cart-page-item-price">Rs. {item.price.toFixed(2)}</p>
                 </div>
 
@@ -36,7 +41,7 @@ export default function Cart() {
                   <div className="cart-page-qty-controls">
                     <button className="cart-page-qty-btn" onClick={() => removeOne(key)}>−</button>
                     <span>{item.quantity}</span>
-                    <button className="cart-page-qty-btn" onClick={() => addToCart(item)}>+</button>
+                    <button className="cart-page-qty-btn" onClick={() => addToCart(item)} disabled={item.quantity >= (item.maxQuantity ?? Infinity)} title={item.maxQuantity === 1 ? 'Only one exists' : undefined}>+</button>
                   </div>
                   <button className="cart-page-remove" onClick={() => removeAll(key)}>
                     Remove
@@ -52,7 +57,13 @@ export default function Cart() {
               <span>Estimated total</span>
               <span>Rs. {totalPrice.toFixed(2)}</span>
             </div>
-            <p>Taxes and shipping calculated at checkout.</p>
+            <p>
+              {!hasInclusive
+                ? 'Taxes and shipping calculated at checkout.'
+                : !hasStandard
+                  ? 'Taxes and shipping are included.'
+                  : 'Neocoon by Atipash prices include taxes and shipping. For other products they are calculated at checkout.'}
+            </p>
             <button className="btn" onClick={() => navigate('/checkout')}>
               Check out
             </button>

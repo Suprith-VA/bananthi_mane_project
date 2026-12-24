@@ -126,18 +126,19 @@ export function uniqueEmail(prefix = "test") {
   return `${prefix}.${Date.now()}@autotest.bananthi.local`;
 }
 
-// ── GST helper (must match server's 5% rate) ─────────────────────────────────
+// ── COD total helper (must match the server's 5% GST + ₹150 COD shipping) ─────
 const GST_RATE = 0.05;
+const SHIPPING_COD = 150;
 export function withGst(subtotal) {
   const gst = Math.round(subtotal * GST_RATE * 100) / 100;
-  return Math.round((subtotal + gst) * 100) / 100;
+  return Math.round((subtotal + gst + SHIPPING_COD) * 100) / 100;
 }
 
 // ── Sample order payload builder ──────────────────────────────────────────────
 
 /**
  * Build a minimal valid COD order payload.
- * totalPrice is automatically computed as subtotal + 5% GST.
+ * totalPrice is automatically computed as subtotal + 5% GST + COD shipping.
  *
  * @param {string} productId   – UUID of the product
  * @param {string} unitLabel   – variant label, e.g. "250ml"

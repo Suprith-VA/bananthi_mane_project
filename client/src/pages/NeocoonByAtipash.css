@@ -1,0 +1,44 @@
+/* ─── Story ───────────────────────────────────────────────── */
+.atipash-story {
+  display: grid;
+  gap: 2rem;
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 3rem 5%;
+  align-items: center;
+}
+.atipash-story-photo {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 8px;
+}
+.atipash-story-text p {
+  color: #555;
+  font-size: 0.97rem;
+  line-height: 1.8;
+}
+.atipash-story-text p + p { margin-top: 1rem; }
+
+/* ─── Collections ─────────────────────────────────────────── */
+.atipash-collection {
+  border-top: 1px solid var(--border-color);
+  padding-top: 3rem;
+  text-align: center;
+}
+.atipash-collection h2 { font-size: 32px; }
+.atipash-collection h2 a { color: var(--terracotta); }
+.atipash-collection > p {
+  margin-top: 8px;
+  font-size: 15px;
+  color: #666;
+}
+
+@media (min-width: 768px) {
+  .atipash-story {
+    grid-template-columns: 1fr 1.2fr;
+    gap: 3.5rem;
+    padding: 5rem 5%;
+  }
+  .atipash-collection h2 { font-size: 42px; }
+}

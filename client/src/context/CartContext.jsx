@@ -29,15 +29,50 @@ function saveCart(userId, cart) {
   Cart shape:
   {
     [cartKey]: {
-      productId, variantId, name, unitLabel, price, quantity, image
+      productId, variantId, name, unitLabel, price, quantity, image,
+      optionLabel, optionValue,   // e.g. zodiac charm (partner products)
+      priceInclusive,             // price already covers GST + shipping
+      maxQuantity                 // stock when added; null = no limit known
     }
   }
 
   cartKey = `${productId}_${variantId}` when variant exists,
-            or `${productId}_base` when no variants.
+            or `${productId}_base` when no variants,
+            plus `_${optionValue}` when an option was chosen.
 */
-function cartKey(productId, variantId) {
-  return `${productId}_${variantId || 'base'}`;
+function cartKey({ productId, variantId, optionValue }) {
+  return `${productId}_${variantId || 'base'}${optionValue ? `_${optionValue}` : ''}`;
+}
+
+/* Returns the next cart. Never goes above the available stock: for a one-of-a-kind
+   piece, adding it again with another option swaps the option instead. */
+function withItemAdded(cart, item) {
+  const key = cartKey(item);
+  const max = item.maxQuantity ?? Infinity;
+  const sameStock = ([k, i]) =>
+    k !== key && i.productId === item.productId && i.variantId === (item.variantId || null);
+
+  let next = cart;
+  if (max === 1) next = Object.fromEntries(Object.entries(cart).filter((e) => !sameStock(e)));
+  const inOtherLines = Object.entries(next).filter(sameStock).reduce((n, [, i]) => n + i.quantity, 0);
+  const current = next[key]?.quantity ?? 0;
+
+  return {
+    ...next,
+    [key]: {
+      productId: item.productId,
+      variantId: item.variantId || null,
+      name: item.name,
+      unitLabel: item.unitLabel || null,
+      price: item.price,
+      image: item.image || null,
+      optionLabel: item.optionLabel || null,
+      optionValue: item.optionValue || null,
+      priceInclusive: item.priceInclusive || false,
+      maxQuantity: item.maxQuantity ?? null,
+      quantity: Math.max(1, Math.min(current + 1, max - inOtherLines)),
+    },
+  };
 }
 
 export function CartProvider({ children }) {
@@ -65,19 +100,7 @@ export function CartProvider({ children }) {
   }, [cart, userId]);
 
   const addToCart = useCallback((item) => {
-    const key = cartKey(item.productId, item.variantId);
-    setCart(prev => ({
-      ...prev,
-      [key]: {
-        productId: item.productId,
-        variantId: item.variantId || null,
-        name: item.name,
-        unitLabel: item.unitLabel || null,
-        price: item.price,
-        image: item.image || null,
-        quantity: (prev[key]?.quantity ?? 0) + 1,
-      },
-    }));
+    setCart(prev => withItemAdded(prev, item));
     // Show add-to-cart toast
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setCartToast({ name: item.name, unitLabel: item.unitLabel || null, image: item.image || null });

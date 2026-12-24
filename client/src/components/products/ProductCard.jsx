@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useCart } from '../../context/CartContext';
+import { buildCartItem, needsChoice } from '../../utils/cart';
 import OptimizedImage from '../common/OptimizedImage';
 import SizeSelectModal from './SizeSelectModal';
 import './ProductCard.css';
@@ -25,19 +26,12 @@ export default function ProductCard({ product }) {
     : (product.stockQuantity ?? product.stock ?? 1) === 0;
 
   const handleAdd = () => {
-    if (hasVariants && product.variants.length > 1) {
-      // Multiple variants → open size picker
+    if (needsChoice(product)) {
+      // Multiple sizes or a required option → open picker
       setShowSizeModal(true);
     } else {
-      // Single variant or no variants → add directly
-      addToCart({
-        productId: id,
-        variantId: lowestVariant?._id || lowestVariant?.id || null,
-        name,
-        unitLabel: lowestVariant?.unitLabel || null,
-        price: displayPrice,
-        image,
-      });
+      // Nothing to choose → add directly
+      addToCart(buildCartItem(product, lowestVariant));
     }
   };
 

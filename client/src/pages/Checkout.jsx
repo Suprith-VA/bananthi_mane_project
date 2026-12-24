@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
+import { getTotals, SHIPPING_PREPAID, SHIPPING_COD } from '../utils/cart';
 import SEOHead from '../components/seo/SEOHead';
 import './Checkout.css';
 
@@ -20,6 +21,20 @@ function loadRazorpayScript() {
     script.onerror = () => resolve(false);
     document.body.appendChild(script);
   });
+}
+
+/* The customer has already paid when this runs, so a dropped connection must not lose the
+   order. Sending it again is safe: the server makes only one order per payment. */
+async function confirmPayment(body, headers) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const res = await fetch(`${API}/api/payments/verify`, { method: 'POST', headers, body });
+      return { ok: res.ok, data: await res.json() };
+    } catch (err) {
+      if (attempt === 3) throw err;
+      await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+    }
+  }
 }
 
 export default function Checkout() {
@@ -56,13 +71,15 @@ export default function Checkout() {
     }
   }, [successOrder]);
 
-  const GST_RATE = 0.05;
-  const SHIPPING_PREPAID = 100;
-  const SHIPPING_COD = 150;
   const cartItems = Object.values(cart);
-  const gstAmount = Math.round(totalPrice * GST_RATE * 100) / 100;
-  const shippingCharge = paymentMethod === 'COD' ? SHIPPING_COD : SHIPPING_PREPAID;
-  const grandTotal = Math.round((totalPrice + gstAmount + shippingCharge) * 100) / 100;
+  const {
+    gst: gstAmount,
+    shipping: shippingCharge,
+    total: grandTotal,
+    hasStandard,
+    hasInclusive,
+  } = getTotals(cartItems, paymentMethod);
+  const shippingLabel = (charge) => (hasStandard ? `Shipping: ₹${charge}` : 'Shipping included');
 
   const buildOrderItems = () =>
     cartItems.map((item) => ({
@@ -72,6 +89,7 @@ export default function Checkout() {
       price: item.price,
       quantity: item.quantity,
       image: item.image || null,
+      optionValue: item.optionValue || null,
     }));
 
   const buildShippingAddress = () => ({
@@ -146,7 +164,7 @@ export default function Checkout() {
       const orderRes = await fetch(`${API}/api/payments/create-order`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ amount: grandTotal }),
+        body: JSON.stringify({ amount: grandTotal, items: buildOrderItems() }),
       });
       const rzpOrder = await orderRes.json();
       if (!orderRes.ok) throw new Error(rzpOrder.message || 'Failed to create payment order');
@@ -168,26 +186,24 @@ export default function Checkout() {
         theme: { color: '#A2B096' },
         handler: async (response) => {
           try {
-            const verifyRes = await fetch(`${API}/api/payments/verify`, {
-              method: 'POST',
-              headers,
-              body: JSON.stringify({
-                razorpay_order_id: response.razorpay_order_id,
-                razorpay_payment_id: response.razorpay_payment_id,
-                razorpay_signature: response.razorpay_signature,
-                orderData: {
-                  items: buildOrderItems(),
-                  totalPrice: grandTotal,
-                  shippingAddress: buildShippingAddress(),
-                  guestEmail: !userInfo ? form.email : undefined,
-                  guestPhone: !userInfo ? form.phone : undefined,
-                  guestName: !userInfo ? form.name : undefined,
-                },
-              }),
+            const { ok, data } = await confirmPayment(JSON.stringify({
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+              orderData: {
+                items: buildOrderItems(),
+                totalPrice: grandTotal,
+                shippingAddress: buildShippingAddress(),
+                guestEmail: !userInfo ? form.email : undefined,
+                guestPhone: !userInfo ? form.phone : undefined,
+                guestName: !userInfo ? form.name : undefined,
+              },
+            }), headers).catch(() => {
+              throw new Error(
+                `Your payment was received but we could not reach our server to confirm the order. Please do not pay again. Contact us with payment ID ${response.razorpay_payment_id}.`,
+              );
             });
-
-            const data = await verifyRes.json();
-            if (!verifyRes.ok) throw new Error(data.message || 'Payment verification failed');
+            if (!ok) throw new Error(data.message || 'Payment verification failed');
 
             setSuccessOrder(data);
             clearCart();
@@ -369,7 +385,7 @@ export default function Checkout() {
                 />
                 <div className="payment-option-info">
                   <span className="payment-option-title">Pay Online (Razorpay)</span>
-                  <span className="payment-option-desc">UPI, Cards, Netbanking, Wallets — Shipping: ₹{SHIPPING_PREPAID}</span>
+                  <span className="payment-option-desc">UPI, Cards, Netbanking, Wallets — {shippingLabel(SHIPPING_PREPAID)}</span>
                 </div>
               </label>
 
@@ -383,7 +399,7 @@ export default function Checkout() {
                 />
                 <div className="payment-option-info">
                   <span className="payment-option-title">Cash on Delivery</span>
-                  <span className="payment-option-desc">Pay when you receive the order — Shipping: ₹{SHIPPING_COD}</span>
+                  <span className="payment-option-desc">Pay when you receive the order — {shippingLabel(SHIPPING_COD)}</span>
                 </div>
               </label>
             </div>
@@ -402,8 +418,13 @@ export default function Checkout() {
                     <span className="checkout-summary-item-unit"> — {item.unitLabel}</span>
                   )}
                   <span className="checkout-summary-item-qty"> x{item.quantity}</span>
+                  {item.optionValue && (
+                    <span className="checkout-summary-item-unit" style={{ display: 'block' }}>
+                      {item.optionLabel}: {item.optionValue}
+                    </span>
+                  )}
                 </div>
-                <span>Rs. {(item.price * item.quantity).toFixed(2)}</span>
+                <span className="checkout-summary-item-price">Rs. {(item.price * item.quantity).toFixed(2)}</span>
               </div>
             ))}
           </div>
@@ -412,13 +433,18 @@ export default function Checkout() {
             <span>Rs. {totalPrice.toFixed(2)}</span>
           </div>
           <div className="checkout-summary-line checkout-summary-gst">
-            <span>GST (5%)</span>
-            <span>Rs. {gstAmount.toFixed(2)}</span>
+            <span>GST{hasStandard ? ' (5%)' : ''}</span>
+            <span>{hasStandard ? `Rs. ${gstAmount.toFixed(2)}` : 'Included'}</span>
           </div>
           <div className="checkout-summary-line checkout-summary-shipping">
             <span>Shipping ({paymentMethod === 'COD' ? 'COD' : 'Prepaid'})</span>
-            <span>Rs. {shippingCharge.toFixed(2)}</span>
+            <span>{hasStandard ? `Rs. ${shippingCharge.toFixed(2)}` : 'Included'}</span>
           </div>
+          {hasStandard && hasInclusive && (
+            <p className="checkout-summary-note">
+              Neocoon by Atipash prices already include GST and shipping. These charges are for the other products only.
+            </p>
+          )}
           <div className="checkout-summary-total">
             <span>Total</span>
             <span>Rs. {grandTotal.toFixed(2)}</span>

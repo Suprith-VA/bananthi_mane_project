@@ -46,6 +46,16 @@ model Product {
   keyBenefits     String           @default("")
   howToUse        String           @default("")
   shippingReturns String           @default("")
+
+  // Partner-brand products. An empty brand means Bananthi Mane's own product.
+  brand          String   @default("")
+  sku            String?  @unique
+  priceInclusive Boolean  @default(false) // price already covers GST and shipping
+  highlight      String   @default("") // short line shown above "Add to Bag"
+  optionLabel    String   @default("") // e.g. "Complimentary Zodiac Bag Charm"
+  optionValues   String[] @default([]) // customer must pick one when not empty
+  infoSections   Json? // [{ title, content }] — replaces the default accordion
+
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
 
@@ -121,6 +131,11 @@ model OrderItem {
   price     Float
   quantity  Int      @default(1)
   image     String?
+
+  // Copied from the product when the order is placed
+  brand          String?
+  sku            String?
+  selectedOption String? // e.g. "Complimentary Zodiac Bag Charm: Leo"
 
   @@index([orderId])
   @@map("order_items")

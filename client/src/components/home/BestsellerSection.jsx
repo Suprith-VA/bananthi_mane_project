@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useCart } from '../../context/CartContext';
+import { buildCartItem, needsChoice } from '../../utils/cart';
 import OptimizedImage from '../common/OptimizedImage';
 import SizeSelectModal from '../products/SizeSelectModal';
 import './BestsellerSection.css';
@@ -21,26 +22,12 @@ export default function BestsellerSection() {
   if (products.length === 0) return null;
 
   const handleAdd = (p) => {
-    const id = p._id || p.id;
-    const name = p.name || p.title;
-    const hasVariants = p.variants?.length > 0;
-    const lowestVariant = hasVariants
-      ? p.variants.reduce((min, v) => (v.price < min.price ? v : min), p.variants[0])
-      : null;
-
-    if (hasVariants && p.variants.length > 1) {
-      // Multiple variants → open size picker
+    if (needsChoice(p)) {
+      // Multiple sizes or a required option → open picker
       setSizeModalProduct(p);
     } else {
-      // Single variant or no variants → add directly
-      addToCart({
-        productId: id,
-        variantId: lowestVariant?._id || lowestVariant?.id || null,
-        name,
-        unitLabel: lowestVariant?.unitLabel || null,
-        price: lowestVariant?.price ?? p.price,
-        image: p.image || '/images/main.png',
-      });
+      // Nothing to choose → add directly
+      addToCart(buildCartItem(p, p.variants?.[0]));
     }
   };
 

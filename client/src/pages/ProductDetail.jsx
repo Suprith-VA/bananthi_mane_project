@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useCart } from '../context/CartContext';
+import { buildCartItem, SHIPPING_TEXT } from '../utils/cart';
+import OptionSelect from '../components/products/OptionSelect';
 import SEOHead from '../components/seo/SEOHead';
 import { BASE_URL } from '../components/seo/SEOHead';
 import './ProductDetail.css';
@@ -15,6 +17,8 @@ export default function ProductDetail() {
   const [notFound, setNotFound] = useState(false);
   const [openAccordion, setOpenAccordion] = useState(null);
   const [selectedVariant, setSelectedVariant] = useState(null);
+  const [optionValue, setOptionValue] = useState('');
+  const [optionError, setOptionError] = useState(false);
   const [addedFeedback, setAddedFeedback] = useState(false);
   const [activeImg, setActiveImg] = useState(0);
   const [touchStart, setTouchStart] = useState(null);
@@ -34,6 +38,8 @@ export default function ProductDetail() {
         if (data) {
           setProduct(data);
           setActiveImg(0);
+          setOptionValue('');
+          setOptionError(false);
           if (data.variants?.length > 0) {
             setSelectedVariant(data.variants[0]);
           }
@@ -90,19 +96,16 @@ export default function ProductDetail() {
     : (product.stockQuantity ?? product.stock ?? 1) === 0;
 
   const handleAddToCart = () => {
-    addToCart({
-      productId: product._id || product.id,
-      variantId: selectedVariant?._id || selectedVariant?.id || null,
-      name,
-      unitLabel: selectedVariant?.unitLabel || null,
-      price: activePrice,
-      image: primaryImage,
-    });
+    if (product.optionValues?.length && !optionValue) {
+      setOptionError(true);
+      return;
+    }
+    addToCart(buildCartItem(product, selectedVariant, optionValue || null));
     setAddedFeedback(true);
     setTimeout(() => setAddedFeedback(false), 1500);
   };
 
-  const accordionItems = [
+  const accordionItems = product.infoSections?.length ? product.infoSections : [
     {
       title: 'Key Benefits',
       content: product.keyBenefits ||
@@ -116,7 +119,7 @@ export default function ProductDetail() {
     {
       title: 'Shipping & Returns',
       content: product.shippingReturns ||
-        'Orders are dispatched within 2–3 business days. Free shipping on orders above ₹999. Returns accepted within 7 days for unopened items.',
+        `Orders are dispatched within 2–3 business days. ${SHIPPING_TEXT} Returns accepted within 7 days for unopened items.`,
     },
   ];
 
@@ -127,7 +130,7 @@ export default function ProductDetail() {
     description: product.description || '',
     image: primaryImage,
     url: `${BASE_URL}/products/${product.slug || product._id || product.id}`,
-    brand: { '@type': 'Brand', name: 'Bananthi Mane' },
+    brand: { '@type': 'Brand', name: product.brand || 'Bananthi Mane' },
     offers: {
       '@type': 'Offer',
       price: activePrice,
@@ -142,7 +145,7 @@ export default function ProductDetail() {
   return (
     <main className="page-enter">
       <SEOHead
-        title={name}
+        title={product.brand ? `${name} | ${product.category} by ${product.brand}` : name}
         description={product.description?.substring(0, 160) || `Buy ${name} from Bananthi Mane — 100% natural, traditionally prepared postpartum care product.`}
         canonical={`/products/${product.slug || product._id || product.id}`}
         ogType="product"
@@ -212,11 +215,28 @@ export default function ProductDetail() {
         </div>
 
         <div className="pdp-info-col">
-          <div className="breadcrumb" onClick={() => navigate('/products')}>
-            ← Back to Products
-          </div>
+          {product.brand ? (
+            <div
+              className="breadcrumb"
+              onClick={() => navigate(`/products?category=${encodeURIComponent(product.category)}`)}
+            >
+              ← Back to {product.category}
+            </div>
+          ) : (
+            <div className="breadcrumb" onClick={() => navigate('/products')}>
+              ← Back to Products
+            </div>
+          )}
+          {product.brand && (
+            <Link to="/neocoon-by-atipash" className="pdp-brand">{product.brand}</Link>
+          )}
           <h1>{name}</h1>
-          <div className="pdp-price">₹{activePrice?.toFixed(2)}</div>
+          <div className="pdp-price">
+            ₹{activePrice?.toFixed(2)}
+            {product.priceInclusive && (
+              <span className="pdp-price-note">Taxes &amp; shipping included</span>
+            )}
+          </div>
 
           {hasVariants && (
             <div className="pdp-variants">
@@ -243,11 +263,19 @@ export default function ProductDetail() {
             </div>
           )}
 
-          <p className="pdp-description">{product.description}</p>
+          <OptionSelect
+            product={product}
+            value={optionValue}
+            onChange={(v) => { setOptionValue(v); setOptionError(false); }}
+            error={optionError}
+          />
+
+          <p className={`pdp-description ${product.brand ? 'pdp-description-lines' : ''}`}>{product.description}</p>
           {product.category && (
             <p className="pdp-category">Category: {product.category}</p>
           )}
 
+          {product.highlight && <p className="pdp-highlight">{product.highlight}</p>}
           <button
             className={`btn pdp-atc-btn ${addedFeedback ? 'added' : ''}`}
             onClick={handleAddToCart}
@@ -267,7 +295,7 @@ export default function ProductDetail() {
                   <span>{openAccordion === i ? '−' : '+'}</span>
                 </button>
                 {openAccordion === i && (
-                  <p className="accordion-body">{item.content}</p>
+                  <p className={`accordion-body ${product.brand ? 'pdp-description-lines' : ''}`}>{item.content}</p>
                 )}
               </div>
             ))}

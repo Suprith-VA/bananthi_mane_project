@@ -109,6 +109,9 @@ export default function OrderHistory() {
                         )}
                         <div className="oh-item-info">
                           <span className="oh-item-name">{item.name}</span>
+                          {item.selectedOption && (
+                            <span className="oh-item-meta">{item.selectedOption}</span>
+                          )}
                           <span className="oh-item-meta">Qty: {item.quantity || item.qty} · ₹{item.price}</span>
                         </div>
                       </div>

@@ -1,6 +1,8 @@
 import { useState, useEffect, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import SEOHead from '../components/seo/SEOHead';
 import ProductCard from '../components/products/ProductCard';
+import { ATIPASH_COLLECTIONS } from '../data/atipash';
 import './Products.css';
 
 const CATEGORIES = [
@@ -9,13 +11,20 @@ const CATEGORIES = [
   { key: 'Organic Powders', label: 'Organic Powders' },
   { key: 'Homemade Pudi', label: 'Homemade Pudi' },
   { key: 'Other', label: 'Other' },
+  ...ATIPASH_COLLECTIONS.map(c => ({ key: c.category, label: c.category, subtitle: c.subtitle })),
 ];
 
 export default function Products() {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [activeCategory, setActiveCategory] = useState('all');
+
+  // The category lives in the URL so collections can be linked to directly
+  const [params, setParams] = useSearchParams();
+  const activeCategory = params.get('category') || 'all';
+  const setActiveCategory = (key) =>
+    setParams(key === 'all' ? {} : { category: key }, { replace: true });
+  const partnerCategory = CATEGORIES.find(c => c.key === activeCategory && c.subtitle);
 
   useEffect(() => {
     fetch('/api/products')
@@ -41,6 +50,7 @@ export default function Products() {
         p.name?.toLowerCase().includes(q) ||
         p.title?.toLowerCase().includes(q) ||
         p.category?.toLowerCase().includes(q) ||
+        p.brand?.toLowerCase().includes(q) ||
         p.description?.toLowerCase().includes(q)
       );
     }
@@ -60,8 +70,8 @@ export default function Products() {
         canonical="/products"
       />
       <div className="page-header">
-        <h1>All Products</h1>
-        <p>Traditional remedies crafted for postpartum healing.</p>
+        <h1>{partnerCategory ? partnerCategory.label : 'All Products'}</h1>
+        <p>{partnerCategory ? partnerCategory.subtitle : 'Traditional remedies crafted for postpartum healing.'}</p>
       </div>
 
       {/* ── Category Filter ─── */}

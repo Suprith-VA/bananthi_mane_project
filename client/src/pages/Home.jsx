@@ -1,6 +1,7 @@
 import SEOHead from '../components/seo/SEOHead';
 import Hero from '../components/home/Hero';
 import BestsellerSection from '../components/home/BestsellerSection';
+import AtipashSection from '../components/home/AtipashSection';
 import FeaturedJournal from '../components/home/FeaturedJournal';
 
 const HOME_SCHEMA = {
@@ -35,6 +36,7 @@ export default function Home() {
       <SEOHead canonical="/" structuredData={HOME_SCHEMA} />
       <Hero />
       <BestsellerSection />
+      <AtipashSection />
       <FeaturedJournal />
     </main>
   );

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useAuth } from "../context/AuthContext";
 import ImageUploadField from "../components/admin/ImageUploadField";
+import { ATIPASH_COLLECTIONS } from "../data/atipash";
 import "./AdminDashboard.css";
 
 const PRODUCT_CATEGORIES = [
@@ -8,6 +9,7 @@ const PRODUCT_CATEGORIES = [
   "Organic Powders",
   "Homemade Pudi",
   "Other",
+  ...ATIPASH_COLLECTIONS.map((c) => c.category),
 ];
 
 const API = "";
@@ -78,6 +80,13 @@ function ProductModal({ product, onClose, onSave, token }) {
     keyBenefits: "",
     howToUse: "",
     shippingReturns: "",
+    brand: "",
+    sku: "",
+    priceInclusive: false,
+    highlight: "",
+    optionLabel: "",
+    optionValues: "", // edited as comma-separated text
+    infoSections: [],
     variants: [{ unitLabel: "", price: "", stockQuantity: 50 }],
   };
 
@@ -108,6 +117,13 @@ function ProductModal({ product, onClose, onSave, token }) {
           keyBenefits: product.keyBenefits || "",
           howToUse: product.howToUse || "",
           shippingReturns: product.shippingReturns || "",
+          brand: product.brand || "",
+          sku: product.sku || "",
+          priceInclusive: product.priceInclusive ?? false,
+          highlight: product.highlight || "",
+          optionLabel: product.optionLabel || "",
+          optionValues: (product.optionValues || []).join(", "),
+          infoSections: product.infoSections || [],
           variants: initVariants,
         }
       : blank,
@@ -192,6 +208,15 @@ function ProductModal({ product, onClose, onSave, token }) {
     setForm({ ...form, variants: form.variants.filter((_, i) => i !== index) });
   };
 
+  const updateSection = (index, field, value) => {
+    setForm({
+      ...form,
+      infoSections: form.infoSections.map((s, i) =>
+        i === index ? { ...s, [field]: value } : s,
+      ),
+    });
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
     if (form.images.length === 0) {
@@ -211,6 +236,10 @@ function ProductModal({ product, onClose, onSave, token }) {
     const payload = {
       ...form,
       image: form.images[0],
+      brand: form.brand.trim(),
+      sku: form.sku.trim(),
+      optionValues: form.optionValues.split(",").map((v) => v.trim()).filter(Boolean),
+      infoSections: form.infoSections.filter((s) => s.title.trim() && s.content.trim()),
       variants: validVariants.map((v, i) => ({
         unitLabel: v.unitLabel.trim(),
         price: Number(v.price),
@@ -422,6 +451,87 @@ function ProductModal({ product, onClose, onSave, token }) {
               placeholder="Dispatch time, shipping policy, return policy..."
             />
           </label>
+
+          {/* ── Partner brand ── */}
+          <fieldset className="variant-fieldset">
+            <legend>Partner Brand (leave empty for Bananthi Mane products)</legend>
+            <div className="variant-row">
+              <input
+                placeholder="Brand (e.g. Neocoon by Atipash)"
+                value={form.brand}
+                onChange={(e) => setForm({ ...form, brand: e.target.value })}
+              />
+              <input
+                placeholder="SKU"
+                value={form.sku}
+                onChange={(e) => setForm({ ...form, sku: e.target.value })}
+              />
+            </div>
+            <div className="variant-row">
+              <input
+                placeholder="Line above Add to Bag (e.g. Only one exists)"
+                value={form.highlight}
+                onChange={(e) => setForm({ ...form, highlight: e.target.value })}
+              />
+            </div>
+            <div className="variant-row">
+              <input
+                placeholder="Option name (e.g. Zodiac Bag Charm)"
+                value={form.optionLabel}
+                onChange={(e) => setForm({ ...form, optionLabel: e.target.value })}
+              />
+              <input
+                placeholder="Choices, separated by commas"
+                value={form.optionValues}
+                onChange={(e) => setForm({ ...form, optionValues: e.target.value })}
+              />
+            </div>
+            <label className="checkbox-label">
+              <input
+                type="checkbox"
+                checked={form.priceInclusive}
+                onChange={(e) => setForm({ ...form, priceInclusive: e.target.checked })}
+              />{" "}
+              Price already includes GST and shipping (nothing is added at checkout)
+            </label>
+            {form.infoSections.map((s, i) => (
+              <div key={i} className="variant-row">
+                <input
+                  placeholder="Section title"
+                  value={s.title}
+                  onChange={(e) => updateSection(i, "title", e.target.value)}
+                />
+                <textarea
+                  rows="2"
+                  placeholder="Section text"
+                  value={s.content}
+                  onChange={(e) => updateSection(i, "content", e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="variant-remove-btn"
+                  onClick={() =>
+                    setForm({ ...form, infoSections: form.infoSections.filter((_, j) => j !== i) })
+                  }
+                  title="Remove section"
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              className="variant-add-btn"
+              onClick={() =>
+                setForm({ ...form, infoSections: [...form.infoSections, { title: "", content: "" }] })
+              }
+            >
+              + Add Info Section
+            </button>
+            <span className="img-upload-hint" style={{ marginLeft: "0.6rem" }}>
+              Info sections replace Key Benefits, How to Use and Shipping &amp; Returns on the product page.
+            </span>
+          </fieldset>
 
           <label className="checkbox-label">
             <input
@@ -737,14 +847,14 @@ function OrderDetailModal({ order, onClose }) {
           )}
           {order.gstAmount != null && (
             <div className="od-row">
-              <strong>GST (5%)</strong>
-              <span>₹{order.gstAmount?.toFixed(2)}</span>
+              <strong>GST{order.gstAmount > 0 ? " (5%)" : ""}</strong>
+              <span>{order.gstAmount > 0 ? `₹${order.gstAmount.toFixed(2)}` : "Included"}</span>
             </div>
           )}
           {order.shippingCharge != null && (
             <div className="od-row">
               <strong>Shipping</strong>
-              <span>₹{order.shippingCharge?.toFixed(2)}</span>
+              <span>{order.shippingCharge > 0 ? `₹${order.shippingCharge.toFixed(2)}` : "Included"}</span>
             </div>
           )}
           <div className="od-row">
@@ -778,7 +888,16 @@ function OrderDetailModal({ order, onClose }) {
           <tbody>
             {(order.items || order.orderItems || []).map((item, i) => (
               <tr key={i}>
-                <td>{item.name}</td>
+                <td>
+                  {item.name}
+                  {(item.brand || item.sku || item.selectedOption) && (
+                    <small style={{ display: "block", color: "#888" }}>
+                      {[item.brand, item.sku && `SKU ${item.sku}`, item.selectedOption]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </small>
+                  )}
+                </td>
                 <td>{item.unitLabel || "—"}</td>
                 <td>{item.qty || item.quantity}</td>
                 <td>₹{item.price}</td>

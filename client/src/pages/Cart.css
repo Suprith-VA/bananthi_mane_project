@@ -70,6 +70,11 @@
   justify-content: center;
 }
 
+.cart-page-qty-btn:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
 .cart-page-qty-controls span {
   min-width: 30px;
   text-align: center;

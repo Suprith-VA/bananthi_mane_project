@@ -1,4 +1,5 @@
 import SEOHead from '../components/seo/SEOHead';
+import { SHIPPING_PREPAID, SHIPPING_COD } from '../utils/cart';
 import './StaticPage.css';
 
 export default function ShippingPolicy() {
@@ -12,7 +13,7 @@ export default function ShippingPolicy() {
       <div className="static-header">
         <p className="static-label">Legal</p>
         <h1>Shipping &amp; Delivery Policy</h1>
-        <p className="static-subtitle">Last updated: 4 April 2026</p>
+        <p className="static-subtitle">Last updated: 25 December 2026</p>
       </div>
 
       <div className="static-content policy-content">
@@ -52,8 +53,12 @@ export default function ShippingPolicy() {
         <section>
           <h2>4. Shipping Charges</h2>
           <ul className="policy-list">
-            <li><strong>Free shipping</strong> on orders above ₹999</li>
-            <li><strong>Standard shipping:</strong> ₹79 (pan India)</li>
+            <li><strong>Prepaid orders:</strong> ₹{SHIPPING_PREPAID} (pan India)</li>
+            <li><strong>Cash on delivery:</strong> ₹{SHIPPING_COD} (pan India)</li>
+            <li>
+              <strong>Neocoon by Atipash:</strong> taxes and pan India shipping are included in the price.
+              Orders are processed and delivered in 5–7 business days.
+            </li>
           </ul>
         </section>
 

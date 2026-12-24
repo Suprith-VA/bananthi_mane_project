@@ -1,28 +1,13 @@
-import Razorpay from 'razorpay';
-import crypto from 'crypto';
 import prisma from '../config/prisma.js';
 import { serializeOrder } from '../utils/serializers.js';
-import { sendOrderConfirmationEmail, sendCustomerOrderConfirmationEmail, sendLowStockAlertEmail } from '../services/emailService.js';
-import { verifyPrices, computeGst, getShippingCharge } from './orderController.js';
+import { sendOrderConfirmationEmail, sendCustomerOrderConfirmationEmail, sendPaidOrderFailedEmail } from '../services/emailService.js';
+import { createOrder, isValidSignature, fetchPayment, ensureCaptured, toPaise } from '../services/razorpayService.js';
+import { priceCart, deductStock, sendLowStockAlerts } from './orderController.js';
 
-const razorpay = new Razorpay({
-  key_id: process.env.RAZORPAY_KEY_ID,
-  key_secret: process.env.RAZORPAY_KEY_SECRET,
-});
-
-async function syncProductStock(tx, productId) {
-  const agg = await tx.productVariant.aggregate({
-    where: { productId },
-    _sum: { stockQuantity: true },
-    _count: true,
-  });
-  if (agg._count > 0) {
-    await tx.product.update({
-      where: { id: productId },
-      data: { stockQuantity: agg._sum.stockQuantity ?? 0 },
-    });
-  }
-}
+const ORDER_INCLUDE = {
+  items: true,
+  user: { select: { id: true, name: true, email: true, phone: true } },
+};
 
 // GET /api/payments/config — expose key_id (never key_secret) to the frontend
 export const getPaymentConfig = (_req, res) => {
@@ -36,19 +21,24 @@ export const getPaymentConfig = (_req, res) => {
 // POST /api/payments/create-order — create a Razorpay order
 export const createRazorpayOrder = async (req, res) => {
   try {
-    const { amount } = req.body;
+    const { amount, items } = req.body;
     if (!amount || amount <= 0) {
       return res.status(400).json({ message: 'Valid amount is required' });
     }
 
-    const options = {
-      amount: Math.round(amount * 100), // paise
-      currency: 'INR',
-      receipt: `receipt_${Date.now()}`,
-      payment_capture: 1,
-    };
+    // Catch sold-out pieces and changed prices before the customer pays.
+    // (Pages opened before this check existed send no items; /verify still checks those.)
+    if (items) {
+      const { problem, totalPrice } = await priceCart(items, 'Razorpay');
+      if (problem) return res.status(400).json({ message: problem });
+      if (toPaise(totalPrice) !== toPaise(amount)) {
+        return res.status(400).json({
+          message: `The price of an item in your bag has changed (new total Rs. ${totalPrice.toFixed(2)}). Please remove it and add it again.`,
+        });
+      }
+    }
 
-    const order = await razorpay.orders.create(options);
+    const order = await createOrder(toPaise(amount));
     res.json({
       id: order.id,
       amount: order.amount,
@@ -60,86 +50,86 @@ export const createRazorpayOrder = async (req, res) => {
   }
 };
 
-// POST /api/payments/verify — verify signature and create DB order
+// POST /api/payments/verify — confirm the payment with Razorpay and create the DB order
 export const verifyAndCreateOrder = async (req, res) => {
-  try {
-    const {
-      razorpay_order_id,
-      razorpay_payment_id,
-      razorpay_signature,
-      orderData,
-    } = req.body;
+  const {
+    razorpay_order_id: razorpayOrderId,
+    razorpay_payment_id: paymentId,
+    razorpay_signature: signature,
+    orderData,
+  } = req.body;
 
-    // HMAC-SHA256 verification
-    const body = `${razorpay_order_id}|${razorpay_payment_id}`;
-    const expectedSignature = crypto
-      .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
-      .update(body)
-      .digest('hex');
+  if (!isValidSignature(razorpayOrderId, paymentId, signature)) {
+    return res.status(400).json({ message: 'Payment verification failed — invalid signature' });
+  }
 
-    if (expectedSignature !== razorpay_signature) {
-      return res.status(400).json({ message: 'Payment verification failed — invalid signature' });
-    }
+  let amountPaid = null; // rupees, as confirmed by Razorpay
 
-    const {
-      items,
-      totalPrice,
-      shippingAddress,
-      guestEmail,
-      guestPhone,
-      guestName,
-    } = orderData;
+  // Prevent duplicate orders from replayed payment callbacks
+  const findExisting = (db = prisma) =>
+    db.order.findFirst({ where: { razorpayPaymentId: paymentId }, include: ORDER_INCLUDE });
 
-    if (!items || items.length === 0) {
-      return res.status(400).json({ message: 'No order items' });
-    }
+  // From here on the customer may have paid, so every failure tells them and alerts the shop.
+  const failPaid = async (status, reason) => {
+    // A second request for the same payment can see its own piece as sold out: not a failure
+    const existing = await findExisting().catch(() => null);
+    if (existing) return res.status(200).json(serializeOrder(existing));
 
-    if (!req.user && (!guestEmail || !guestPhone || !guestName)) {
-      return res.status(400).json({ message: 'Guest details are required for guest checkout' });
-    }
-
-    // Prevent duplicate orders from replayed payment callbacks
-    const existingOrder = await prisma.order.findFirst({
-      where: { razorpayPaymentId: razorpay_payment_id },
+    console.error(`[Razorpay] paid but not fulfilled: ${paymentId} — ${reason}`);
+    sendPaidOrderFailedEmail({ paymentId, reason, amountPaid, orderData })
+      .catch(err => console.error('[Razorpay → Refund alert email error]', err.message));
+    return res.status(status).json({
+      message: `We could not complete your order: ${reason.replace(/\.?$/, '.')} Please do not pay again. Contact us with payment ID ${paymentId} and we will sort it out or refund you.`,
     });
-    if (existingOrder) {
-      return res.status(200).json(serializeOrder(existingOrder));
+  };
+
+  try {
+    const existing = await findExisting();
+    if (existing) return res.status(200).json(serializeOrder(existing));
+
+    let payment;
+    try {
+      payment = await fetchPayment(paymentId);
+    } catch (error) {
+      console.error('[Razorpay] fetch payment error:', error);
+      return await failPaid(502, 'Razorpay did not respond, so your payment is not confirmed yet.');
     }
 
-    // Validate stock — prefer variant-level check when unitLabel present
-    for (const item of items) {
-      const qty = item.quantity || item.qty || 1;
-      if (item.unitLabel && item.product) {
-        const variant = await prisma.productVariant.findFirst({
-          where: { productId: item.product, unitLabel: item.unitLabel },
-        });
-        if (variant && variant.stockQuantity < qty) {
-          return res.status(400).json({
-            message: `Insufficient stock for "${item.name} (${item.unitLabel})". Available: ${variant.stockQuantity}`,
-          });
-        }
-      } else if (item.product) {
-        const product = await prisma.product.findUnique({ where: { id: item.product } });
-        if (product && product.stockQuantity < qty) {
-          return res.status(400).json({
-            message: `Insufficient stock for "${item.name}". Available: ${product.stockQuantity}`,
-          });
-        }
-      }
+    if (payment.order_id !== razorpayOrderId || !['captured', 'authorized'].includes(payment.status)) {
+      return res.status(400).json({ message: 'This payment was not completed, so no order was placed.' });
+    }
+    if (payment.amount_refunded > 0) {
+      return res.status(400).json({ message: 'This payment has been refunded, so no order was placed.' });
+    }
+    amountPaid = payment.amount / 100;
+
+    const { items, shippingAddress, guestEmail, guestPhone, guestName } = orderData || {};
+    if (!req.user && (!guestEmail || !guestPhone || !guestName)) {
+      return await failPaid(409, 'Guest details are required for guest checkout.');
     }
 
-    // Server-side price verification with GST + shipping
-    const shipping = getShippingCharge('Razorpay');
-    const expectedSubtotal = await verifyPrices(items);
-    const { subtotal, gstAmount, shippingCharge, totalPrice: expectedTotal } = computeGst(expectedSubtotal, shipping);
-    const submittedTotal = Math.round((totalPrice || 0) * 100) / 100;
-    if (Math.abs(expectedTotal - submittedTotal) > 1) {
-      return res.status(400).json({
-        message: `Price mismatch — expected Rs. ${expectedTotal.toFixed(2)} but received Rs. ${submittedTotal.toFixed(2)}. Please refresh and try again.`,
-      });
+    const { problem, lines, subtotal, gstAmount, shippingCharge, totalPrice } = await priceCart(items, 'Razorpay');
+    if (problem) return await failPaid(409, problem);
+    if (payment.currency !== 'INR' || payment.amount !== toPaise(totalPrice)) {
+      return await failPaid(
+        409,
+        `The amount paid (${payment.currency} ${amountPaid.toFixed(2)}) does not match the order total (INR ${totalPrice.toFixed(2)}).`,
+      );
     }
 
-    const order = await prisma.$transaction(async (tx) => {
+    try {
+      await ensureCaptured(payment);
+    } catch (error) {
+      console.error('[Razorpay] capture error:', error);
+      return await failPaid(502, 'Your payment could not be collected.');
+    }
+
+    const { order, isNew } = await prisma.$transaction(async (tx) => {
+      // One payment, one order: a second request for the same payment waits here, then finds the order
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${paymentId}))`;
+      const duplicate = await findExisting(tx);
+      if (duplicate) return { order: duplicate, isNew: false };
+
       const created = await tx.order.create({
         data: {
           userId: req.user?.id || null,
@@ -149,10 +139,10 @@ export const verifyAndCreateOrder = async (req, res) => {
           subtotalPrice: subtotal,
           gstAmount,
           shippingCharge,
-          totalPrice: expectedTotal,
+          totalPrice,
           shippingAddress: shippingAddress || null,
-          razorpayOrderId: razorpay_order_id,
-          razorpayPaymentId: razorpay_payment_id,
+          razorpayOrderId,
+          razorpayPaymentId: paymentId,
           paymentMethod: 'Razorpay',
           paymentStatus: 'Paid',
           isPaid: true,
@@ -160,49 +150,18 @@ export const verifyAndCreateOrder = async (req, res) => {
           status: 'pending',
           fulfillmentStatus: 'Processing',
           items: {
-            create: items.map((item) => ({
-              productId: item.product || null,
-              name: item.name,
-              unitLabel: item.unitLabel || null,
-              price: item.price,
-              quantity: item.quantity || item.qty || 1,
-              image: item.image || null,
-            })),
+            create: lines,
           },
         },
-        include: {
-          items: true,
-          user: { select: { id: true, name: true, email: true, phone: true } },
-        },
+        include: ORDER_INCLUDE,
       });
 
-      for (const item of created.items) {
-        if (!item.productId) continue;
-        if (item.unitLabel) {
-          const variant = await tx.productVariant.findFirst({
-            where: { productId: item.productId, unitLabel: item.unitLabel },
-          });
-          if (variant) {
-            await tx.productVariant.update({
-              where: { id: variant.id },
-              data: { stockQuantity: { decrement: item.quantity } },
-            });
-          }
-        } else {
-          await tx.product.update({
-            where: { id: item.productId },
-            data: { stockQuantity: { decrement: item.quantity } },
-          });
-        }
-      }
-
-      const affectedIds = [...new Set(created.items.filter(i => i.productId).map(i => i.productId))];
-      for (const pid of affectedIds) {
-        await syncProductStock(tx, pid);
-      }
-
-      return created;
+      await deductStock(tx, created.items);
+      return { order: created, isNew: true };
     });
+    if (!isNew) return res.status(200).json(serializeOrder(order));
+
+    res.status(201).json(serializeOrder(order));
 
     // ── Email notifications (fire-and-forget) ──
     // Send order confirmation to sales team
@@ -213,24 +172,11 @@ export const verifyAndCreateOrder = async (req, res) => {
     sendCustomerOrderConfirmationEmail(order)
       .catch(err => console.error('[Razorpay → Customer email error]', err.message));
 
-    // Check for low stock alerts
-    for (const item of order.items) {
-      if (!item.productId) continue;
-      if (item.unitLabel) {
-        const variant = await prisma.productVariant.findFirst({
-          where: { productId: item.productId, unitLabel: item.unitLabel },
-        });
-        if (variant && variant.stockQuantity <= 5) {
-          const prod = await prisma.product.findUnique({ where: { id: item.productId }, select: { name: true } });
-          sendLowStockAlertEmail(prod?.name || item.name, item.unitLabel, variant.stockQuantity)
-            .catch(err => console.error('[Razorpay → Low stock email error]', err.message));
-        }
-      }
-    }
-
-    res.status(201).json(serializeOrder(order));
+    sendLowStockAlerts(order)
+      .catch(err => console.error('[Razorpay → Low stock email error]', err.message));
   } catch (error) {
     console.error('[Razorpay] verify error:', error);
-    res.status(500).json({ message: error.message || 'Payment verification failed' });
+    const soldOut = error.message?.startsWith('Insufficient stock');
+    return await failPaid(soldOut ? 409 : 500, soldOut ? error.message : 'Something went wrong on our side.');
   }
 };

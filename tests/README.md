@@ -80,7 +80,9 @@ tests/
 │   ├── admin.test.js       ← Stats, user management, subscriber management
 │   ├── blog.test.js        ← CRUD, published-only guard, slug lookup, featured rule
 │   ├── marketing.test.js   ← Subscribe, contact form, services waitlist
-│   └── payments.test.js    ← Razorpay config, create-order, invalid signature guard
+│   ├── partner.test.js     ← Partner-brand products: inclusive prices, required options, one-off stock
+│   ├── payments.test.js    ← Razorpay config, create-order, invalid signature guard
+│   └── paymentVerification.test.js ← Everything after payment, with a stand-in for Razorpay
 ├── MANUAL_TEST_PLAN.md     ← Manual tests for UI flows (Razorpay, Shiprocket, email)
 └── README.md               ← This file
 ```
@@ -147,6 +149,13 @@ Single smoke test — confirms `GET /api/health` returns `{ status: "ok" }`.
 - Config: returns `key` starting with `rzp_`, never exposes secret
 - Create order: 200 with `order_` prefixed ID, amount in paise, 400 for missing/zero/negative amount
 - Verify: invalid HMAC signature → 400, no order created in DB
+
+### `paymentVerification.test.js`
+- Runs the payment code inside the test and writes straight to the database, so it is **skipped unless `DATABASE_URL` is a local one**
+- Wrong amount, wrong currency, failed or refunded payments → no order, shop alerted when money was taken
+- Same payment sent several times → one order; last piece paid for by two customers → one order, one refund alert
+- Razorpay slow or down → retried, then refused safely
+- COD: "Paid" from the browser ignored; unknown products, sizes and bad quantities refused
 
 ---
 

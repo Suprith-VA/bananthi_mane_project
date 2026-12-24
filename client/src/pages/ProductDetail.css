@@ -221,6 +221,34 @@
   color: #555;
   margin-bottom: 32px;
 }
+/* ── Partner-brand products ── */
+.pdp-brand {
+  align-self: flex-start;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 2px;
+  color: var(--sage-green);
+  margin-bottom: 10px;
+}
+.pdp-brand:hover { color: var(--terracotta); }
+.pdp-price-note {
+  display: block;
+  font-size: 13px;
+  font-weight: 400;
+  color: #888;
+  margin-top: 4px;
+}
+.pdp-description-lines { white-space: pre-line; }
+.pdp-highlight {
+  font-family: 'Playfair Display', serif;
+  font-style: italic;
+  font-size: 17px;
+  color: var(--terracotta);
+  text-align: center;
+  margin-bottom: 14px;
+}
+
 .pdp-atc-btn {
   width: 100%;
   padding: 18px;

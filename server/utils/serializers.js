@@ -27,6 +27,9 @@ function serializeOrderItem(item) {
     qty: item.quantity,
     quantity: item.quantity,
     image: item.image,
+    brand: item.brand || null,
+    sku: item.sku || null,
+    selectedOption: item.selectedOption || null,
   };
 }
 
@@ -113,6 +116,13 @@ export function serializeProduct(product) {
     keyBenefits: product.keyBenefits || '',
     howToUse: product.howToUse || '',
     shippingReturns: product.shippingReturns || '',
+    brand: product.brand || '',
+    sku: product.sku || null,
+    priceInclusive: product.priceInclusive || false,
+    highlight: product.highlight || '',
+    optionLabel: product.optionLabel || '',
+    optionValues: product.optionValues || [],
+    infoSections: product.infoSections || [],
     variants,
     createdAt: product.createdAt,
     updatedAt: product.updatedAt,
